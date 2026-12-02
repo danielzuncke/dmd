@@ -22,10 +22,6 @@ float x = NAN;
 
 #include <setjmp.h>
 
-#if !(defined(__linux__) && defined(__aarch64__)) // /usr/include/linux/types.h(12): Error: __int128 not supported
-#include <signal.h>
-#endif
-
 #include <stdalign.h>
 
 #include <stdarg.h>
