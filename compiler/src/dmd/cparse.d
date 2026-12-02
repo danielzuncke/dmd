@@ -4888,8 +4888,7 @@ final class CParser(AST) : Parser!AST
             return AST.Type.tint64;
         if (size == 16)
         {
-            error("__int128 not supported");
-            return AST.Type.terror;
+            return AST.Type.tint128; // unsupported, fails on use
         }
         error("unsupported integer type");
         return AST.Type.terror;
@@ -4914,8 +4913,7 @@ final class CParser(AST) : Parser!AST
             return AST.Type.tuns64;
         if (size == 16)
         {
-            error("unsigned __int128 not supported");
-            return AST.Type.terror;
+            return AST.Type.tuns128; // unsupported, fails on use
         }
         error("unsupported integer type");
         return AST.Type.terror;

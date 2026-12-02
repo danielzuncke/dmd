@@ -260,6 +260,8 @@ tym_t totym(Type tx)
         case Tuns32:    t = TYuint;     break;
         case Tint64:    t = TYllong;    break;
         case Tuns64:    t = TYullong;   break;
+        case Tint128:   t = TYcent;     break; // known type, but unsupported
+        case Tuns128:   t = TYucent;    break; // known type, but unsupported
         case Tfloat32:  t = TYfloat;    break;
         case Tfloat64:  t = TYdouble;   break;
         case Tfloat80:  t = RealIsDouble ? TYdouble : TYreal;  break;

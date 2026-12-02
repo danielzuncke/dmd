@@ -16041,6 +16041,32 @@ Expression binSemanticProp(BinExp e, Scope* sc)
     return null;
 }
 
+private Expression checkUnsupportedOperands(Expression e)
+{
+    if (!e || e.op == EXP.error)
+        return e;
+
+    bool err = false;
+    if (auto ce = e.isCallExp()) // CallExp subtypes UnaExp, has to be first
+    {
+        err |= ce.checkUnsupportedType();
+        if (ce.arguments)
+            foreach (arg; *ce.arguments)
+                err |= arg.checkUnsupportedType();
+    }
+    else if (auto ue = e.isUnaExp())
+    {
+        if (!e.isAddrExp()) // &a of unsupported type doesn't read it's value
+            err |= ue.e1.checkUnsupportedType();
+    }
+    else if (auto be = e.isBinExp())
+    {
+        err |= be.e1.checkUnsupportedType();
+        err |= be.e2.checkUnsupportedType();
+    }
+    return err ? ErrorExp.get() : e;
+}
+
 /// Returns: whether expressionSemantic() has been run on expression `e`
 private bool expressionSemanticDone(Expression e)
 {
@@ -16064,7 +16090,7 @@ Expression expressionSemantic(Expression e, Scope* sc)
 
     scope v = new ExpressionSemanticVisitor(sc);
     e.accept(v);
-    return v.result;
+    return checkUnsupportedOperands(v.result);
 }
 
 // ditto, but passes alias this stop types, see trySemanticAliasThis
@@ -16076,7 +16102,7 @@ private Expression expressionSemantic(Expression e, Scope* sc, Type[2] aliasThis
     scope v = new ExpressionSemanticVisitor(sc);
     v.aliasThisStop = aliasThisStop;
     e.accept(v);
-    return v.result;
+    return checkUnsupportedOperands(v.result);
 }
 
 // ditto, but with `parent` parameter that represents the expression before rewriting.
@@ -16090,7 +16116,7 @@ private Expression expressionSemanticWithParent(Expression e, Scope* sc, Express
     scope v = new ExpressionSemanticVisitor(sc);
     v.parent = parent;
     e.accept(v);
-    return v.result;
+    return checkUnsupportedOperands(v.result);
 }
 
 private Expression dotIdSemanticPropX(DotIdExp exp, Scope* sc)
@@ -18544,6 +18570,8 @@ Expression toBoolean(Expression exp, Scope* sc)
         default:
             // Default is 'yes' - do nothing
             Expression e = arrayFuncConv(exp, sc);
+            if (e.checkUnsupportedType())
+                return ErrorExp.get();
             Type t = e.type;
             Type tb = t.toBasetype();
             Type att = null;

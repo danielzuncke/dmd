@@ -1978,6 +1978,8 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
         bool conditionError = false;
         ss.condition = ss.condition.expressionSemantic(sc);
         ss.condition = resolveProperties(sc, ss.condition);
+        if (ss.condition.checkUnsupportedType())
+            ss.condition = ErrorExp.get();
 
         Type att = null;
         TypeEnum te = null;
@@ -2749,6 +2751,8 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
 
             rs.exp = rs.exp.expressionSemantic(sc);
             rs.exp = rs.exp.arrayFuncConv(sc);
+            if (rs.exp.checkUnsupportedType())
+                rs.exp = ErrorExp.get();
             // If we're returning by ref, allow the expression to be `shared`
             const returnSharedRef = (tf.isRef && (fd.inferRetType || tret.isShared()));
             rs.exp.checkSharedAccess(sc, returnSharedRef);

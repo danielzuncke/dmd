@@ -885,6 +885,39 @@ bool isIntegral(Type _this)
     return false;
 }
 
+/++++++++++++++++++++++++++
+ + Returns the usual C type name, for known but unsupported types.
+ +/
+const(char)* unsupportedTypeName(Type t)
+{
+    switch(t.toBasetype().ty)
+    {
+        case Tint128: return "__int128";
+        case Tuns128: return "unsigned __int128";
+        default:      return null;
+    }
+}
+
+bool isUnsupportedType(Type t)
+{
+    return unsupportedTypeName(t) !is null;
+}
+
+bool checkUnsupportedType(Expression e)
+{
+    if (!e.type)
+        return false;
+
+    auto cName = e.type.unsupportedTypeName();
+    if (!cName)
+        return false;
+
+    global.errorSink.error(e.loc,
+            "cannot use `%s` of type `%s`, ImportC only supports declaring it",
+            e.toErrMsg(), cName);
+    return true;
+}
+
 Type makeSharedWildConst(Type _this)
 {
     if (_this.mcache && _this.mcache.swcto)
@@ -3239,7 +3272,8 @@ Type typeSemantic(Type type, Loc loc, Scope* sc)
         // Use of `cent` and `ucent` has always been an error.
         // Starting from 2.100, recommend core.int128 as a replace for the
         // lack of compiler support.
-        if (t.ty == Tint128 || t.ty == Tuns128)
+        // In ImportC the declaration itself is not an error, only its use.
+        if ((t.ty == Tint128 || t.ty == Tuns128) && !(sc && sc.inCfile))
         {
             eSink.error(loc, "`cent` and `ucent` types are obsolete, use `core.int128.Cent` instead");
             return error();
