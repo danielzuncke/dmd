@@ -885,6 +885,136 @@ bool isIntegral(Type _this)
     return false;
 }
 
+/// Returns: the C spelling of `t` if it is a placeholder for a C type that can be
+/// declared but not used (see `__importc_builtins.di`), otherwise `null`
+const(char)* unsupportedTypeName(Type t)
+{
+    auto ts = t.toBasetype().isTypeStruct();
+    if (!ts)
+        return null;
+    auto m = ts.sym.toParent().isModule();
+    if (!m || m.ident != Id.__builtins)
+        return null;
+    if (ts.sym.ident == Id.__int128_t)
+        return "__int128";
+    if (ts.sym.ident == Id.__uint128_t)
+        return "unsigned __int128";
+    return null;
+}
+
+/// Returns: whether `t` can be declared but its values cannot be used
+bool isUnsupportedType(Type t)
+{
+    return t.unsupportedTypeName() !is null;
+}
+
+/// Returns: like `unsupportedTypeName`, but also for structs and unions that contain such a
+/// type (in fields, also nested or in static arrays), since they can't be used by value either
+const(char)* containedUnsupportedTypeName(Type t)
+{
+    if (auto name = t.unsupportedTypeName())
+        return name;
+    auto ts = t.toBasetype().isTypeStruct();
+    // only complete structs: an incomplete one may (invalidly) contain itself
+    if (!ts || ts.sym.sizeok != Sizeok.done)
+        return null;
+    foreach (field; ts.sym.fields)
+    {
+        Type ft = field.type.baseElemOf();
+        if (auto name = ft.containedUnsupportedTypeName())
+            return name;
+    }
+    return null;
+}
+
+/// Reports an error if the value `e` has an unsupported type.
+/// Returns: true if an error was reported
+bool checkUnsupportedType(Expression e)
+{
+    if (!e.type || e.isTypeExp())
+        return false;
+    return e.type.checkUnsupportedType(e.loc, e.toErrMsg());
+}
+
+/// ditto, for a value `what` of type `t` at `loc`; `kind` prefixes `what` (e.g. "parameter ")
+bool checkUnsupportedType(Type t, Loc loc, lazy const(char)* what, const(char)* kind = "")
+{
+    if (auto cName = t.unsupportedTypeName())
+    {
+        global.errorSink.error(loc, "cannot use %s`%s` of type `%s`, only declarations and pointers are supported",
+            kind, what, cName);
+        return true;
+    }
+    if (auto cName = t.containedUnsupportedTypeName())
+    {
+        global.errorSink.error(loc, "cannot use %s`%s` of type `%s` containing `%s`, only declarations and pointers are supported",
+            kind, what, t.toErrMsg(), cName);
+        return true;
+    }
+    return false;
+}
+
+/// ditto, for copying the value `e`: the elements of a static array are copied too
+bool checkUnsupportedCopy(Expression e)
+{
+    if (!e.type || e.isTypeExp())
+        return false;
+    return e.type.baseElemOf().checkUnsupportedType(e.loc, e.toErrMsg());
+}
+
+/// ditto, for copying each of `es`
+bool checkUnsupportedCopies(Expressions* es)
+{
+    bool err = false;
+    foreach (e; *es)
+        if (e)
+            err |= e.checkUnsupportedCopy();
+    return err;
+}
+
+/// ditto, for the elements of `e` if it is an array, e.g. when they are copied or compared
+bool checkUnsupportedElements(Expression e)
+{
+    if (!e.type)
+        return false;
+    Type tb = e.type.toBasetype();
+    return tb.isStaticOrDynamicArray() && tb.nextOf().baseElemOf().checkUnsupportedType(e.loc, e.toErrMsg());
+}
+
+/// ditto, for initializing `what` of type `t`, also element-wise for static arrays
+bool checkUnsupportedInit(Type t, Loc loc, lazy const(char)* what, const(char)* kind = "")
+{
+    Type tb = t.baseElemOf();
+    tb.determineStructSize(loc);
+    return tb.checkUnsupportedType(loc, what, kind);
+}
+
+/// ditto, for the key (`kind` is "key ") or value elements `t` of an associative array type
+private bool checkUnsupportedAAType(Type t, Loc loc, const(char)* kind)
+{
+    t.determineStructSize(loc);
+    if (auto cName = t.unsupportedTypeName())
+    {
+        global.errorSink.error(loc, "cannot have associative array %sof `%s`", kind, cName);
+        return true;
+    }
+    if (auto cName = t.containedUnsupportedTypeName())
+    {
+        global.errorSink.error(loc, "cannot have associative array %sof `%s` containing `%s`", kind, t.toErrMsg(), cName);
+        return true;
+    }
+    return false;
+}
+
+/// Makes the fields of struct `t` known for `containedUnsupportedTypeName`, they're needed anyway;
+/// incomplete structs and those in progress report their own errors
+private void determineStructSize(Type t, Loc loc)
+{
+    if (auto ts = t.isTypeStruct())
+        if (ts.sym.members && ts.sym.sizeok == Sizeok.none && ts.sym.semanticRun >= PASS.semanticdone)
+            ts.sym.determineSize(loc);
+}
+
 Type makeSharedWildConst(Type _this)
 {
     if (_this.mcache && _this.mcache.swcto)
@@ -3561,6 +3691,9 @@ Type typeSemantic(Type type, Loc loc, Scope* sc)
         Type tbase = mtype.index.baseElemOf();
         while (tbase.ty == Tarray)
             tbase = tbase.nextOf().baseElemOf();
+        // keys and values are hashed, compared and copied, also through slices
+        if (tbase.checkUnsupportedAAType(loc, "key "))
+            return error();
         if (auto ts = tbase.isTypeStruct())
         {
             /* AA's need typeid(index).equals() and getHash(). Issue error if not correctly set up.
@@ -3684,6 +3817,11 @@ Type typeSemantic(Type type, Loc loc, Scope* sc)
             eSink.error(loc, "cannot have array of scope `%s`", mtype.next.toErrMsg());
             return error();
         }
+        Type tnext = mtype.next.baseElemOf();
+        while (tnext.ty == Tarray)
+            tnext = tnext.nextOf().baseElemOf();
+        if (tnext.checkUnsupportedAAType(loc, ""))
+            return error();
         return merge(mtype);
     }
 
@@ -5079,6 +5217,9 @@ Expression getProperty(Type t, Scope* scope_, Loc loc, Identifier ident, int fla
         }
         else if (ident == Id._init)
         {
+            // no value is known for a placeholder type, not even zero; `typeof` only needs the type
+            if (!(scope_ && scope_.intypeof) && mt.checkUnsupportedInit(loc, (mt.toString() ~ ".init\0").ptr))
+                return ErrorExp.get();
             Type tb = mt.toBasetype();
             e = mt.defaultInitLiteral(loc);
             if (tb.ty == Tstruct && tb.needsNested())
@@ -6240,6 +6381,9 @@ Expression dotExp(Type mt, Scope* sc, Expression e, Identifier ident, DotExpFlag
             }
             else if (ident == Id._init)
             {
+                // as in getProperty
+                if (!(sc && sc.intypeof) && mt.checkUnsupportedInit(e.loc, (mt.toString() ~ ".init\0").ptr))
+                    return ErrorExp.get();
                 Type tb = mt.toBasetype();
                 e = mt.defaultInitLiteral(e.loc);
                 if (tb.ty == Tstruct && tb.needsNested())
@@ -6432,7 +6576,6 @@ Expression dotExp(Type mt, Scope* sc, Expression e, Identifier ident, DotExpFlag
         {
             printf("TypeArray::dotExp(e = '%s', ident = '%s')\n", e.toChars(), ident.toChars());
         }
-
         e = visitType(mt);
 
         if (!(flag & 1) || e)

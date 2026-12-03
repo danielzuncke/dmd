@@ -4273,7 +4273,9 @@ final class CParser(AST) : Parser!AST
             AST.Type dt;
             if (token.value == TOK.colon)
             {
-                if (auto ti = tspec.isTypeIdentifier())
+                // placeholder types are identifiers too, checked in dsymbolsem
+                auto ti = tspec.isTypeIdentifier();
+                if (ti && ti.ident != Id.__int128_t && ti.ident != Id.__uint128_t)
                 {
                     error("type-specifier omitted before bit field declaration of `%s`", ti.ident.toErrMsg());
                     tspec = AST.Type.tint32;
@@ -4888,8 +4890,8 @@ final class CParser(AST) : Parser!AST
             return AST.Type.tint64;
         if (size == 16)
         {
-            error("__int128 not supported");
-            return AST.Type.terror;
+            importBuiltins = true;  // placeholder from __importc_builtins.di
+            return new AST.TypeIdentifier(token.loc, Id.__int128_t);
         }
         error("unsupported integer type");
         return AST.Type.terror;
@@ -4914,8 +4916,8 @@ final class CParser(AST) : Parser!AST
             return AST.Type.tuns64;
         if (size == 16)
         {
-            error("unsigned __int128 not supported");
-            return AST.Type.terror;
+            importBuiltins = true;  // placeholder from __importc_builtins.di
+            return new AST.TypeIdentifier(token.loc, Id.__uint128_t);
         }
         error("unsupported integer type");
         return AST.Type.terror;

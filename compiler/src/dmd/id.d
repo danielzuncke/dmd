@@ -134,6 +134,9 @@ immutable Msgtable[] msgtable =
     { "__c_complex_float" },
     { "__c_complex_double" },
     { "__c_complex_real" },
+    { "__builtins" },
+    { "__int128_t" },
+    { "__uint128_t" },
     { "cpp_type_info_ptr", "__cpp_type_info_ptr" },
     { "_assert", "assert" },
     { "_unittest", "unittest" },
@@ -208,6 +211,8 @@ immutable Msgtable[] msgtable =
     { "values" },
     { "rehash" },
     { "dup" },
+    { "idup" },
+    { "reserve" },
 
     { "future", "__future" },
     { "property" },

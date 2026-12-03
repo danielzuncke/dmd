@@ -250,6 +250,10 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
         s.exp = s.exp.expressionSemantic(sc);
         s.exp = resolveProperties(sc, s.exp);
         s.exp = s.exp.addDtorHook(sc);
+        // a discarded value is still read; assignments check themselves, blits are allowed
+        if (!s.exp.isAssignExp() && !s.exp.isConstructExp() && !s.exp.isBlitExp() &&
+            s.exp.checkUnsupportedType())
+            s.exp = ErrorExp.get();
         if (checkNonAssignmentArrayOp(s.exp))
             s.exp = ErrorExp.get();
         if (auto f = isFuncAddress(s.exp))
@@ -753,6 +757,8 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
             CommaExp.allow(fs.increment);
             fs.increment = fs.increment.expressionSemantic(sc);
             fs.increment = resolveProperties(sc, fs.increment);
+            if (fs.increment.checkUnsupportedType()) // a discarded value, as in ExpStatement
+                fs.increment = ErrorExp.get();
             // @@@DEPRECATED_2.112@@@
             // remove gagging and deprecation() to turn deprecation into an error when
             // deprecation cycle is over
@@ -1978,6 +1984,8 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
         bool conditionError = false;
         ss.condition = ss.condition.expressionSemantic(sc);
         ss.condition = resolveProperties(sc, ss.condition);
+        if (ss.condition.checkUnsupportedType())
+            ss.condition = ErrorExp.get();
 
         Type att = null;
         TypeEnum te = null;
@@ -2749,6 +2757,8 @@ Statement statementSemanticVisit(Statement s, Scope* sc)
 
             rs.exp = rs.exp.expressionSemantic(sc);
             rs.exp = rs.exp.arrayFuncConv(sc);
+            if (rs.exp.checkUnsupportedCopy())
+                rs.exp = ErrorExp.get();
             // If we're returning by ref, allow the expression to be `shared`
             const returnSharedRef = (tf.isRef && (fd.inferRetType || tret.isShared()));
             rs.exp.checkSharedAccess(sc, returnSharedRef);

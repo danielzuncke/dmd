@@ -49,6 +49,18 @@ version (CRuntime_Microsoft)
     alias __int64 = long;
 }
 
+version (D_LP64)
+{
+    /** Placeholder for the C type `__int128` (gcc and clang on 64-bit targets, which also
+     * predefine the names `__int128_t` and `__uint128_t`). It only has the size and
+     * alignment: C code can declare it, using a value is a compile-time error.
+     * Once D has a native 128-bit integer type, replace these definitions with it.
+     * D code that needs the type can get it by importing a C file that declares it.
+     */
+    align(16) struct __int128_t  { private ubyte[16] __bytes; }
+    align(16) struct __uint128_t { private ubyte[16] __bytes; }
+}
+
 /* Make D's character types available in ImportC.
  */
 alias __importc_char = char;
@@ -126,14 +138,6 @@ version (DigitalMars)
         void __builtin___clear_cache()(void* begin, void* end) { }
     else version (X86)
         void __builtin___clear_cache()(void* begin, void* end) { }
-
-    /* Header on macOS for arm64 references this.
-     * Don't need to implement it, it just needs to compile
-     */
-    align (16) struct __uint128_t
-    {
-        ulong a, b;
-    }
 }
 
 version (CRuntime_Glibc) version (AArch64)

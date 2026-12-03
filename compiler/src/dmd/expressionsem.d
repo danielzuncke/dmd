@@ -2270,6 +2270,14 @@ private Expression searchUFCS(Scope* sc, UnaExp ue, Identifier ident)
     if (!s)
         return ue.e1.type.getProperty(sc, loc, ident, 0, ue.e1);
 
+    // druntime's `.dup`, `.idup` and `.reserve` copy the elements into new memory
+    if (ident == Id.dup || ident == Id.idup || ident == Id.reserve)
+    {
+        auto p = s.toParent2();
+        if (p && p.ident == Id.object && ue.e1.checkUnsupportedElements())
+            return ErrorExp.get();
+    }
+
     FuncDeclaration f = s.isFuncDeclaration();
     if (f)
     {
@@ -6245,6 +6253,8 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             return setError();
 
         expandTuples(e.elements);
+        if (checkUnsupportedCopies(e.elements) || (e.basis && e.basis.checkUnsupportedCopy()))
+            return setError();
 
         if (e.basis)
             e.elements.push(e.basis);
@@ -6341,6 +6351,10 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
 
         expandTuples(e.keys);
         expandTuples(e.values);
+        bool r1 = checkUnsupportedCopies(e.keys);
+        bool r2 = checkUnsupportedCopies(e.values);
+        if (r1 || r2)
+            return setError();
         if (e.keys.length != e.values.length)
         {
             eSink.error(e.loc, "number of keys is %llu, must match number of values %llu",
@@ -6413,6 +6427,8 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             printf("CompoundLiteralExp::semantic('%s')\n", cle.toChars());
         }
         Type t = cle.type.typeSemantic(cle.loc, sc);
+        if (t.checkUnsupportedInit(cle.loc, cle.toErrMsg(), "compound literal "))
+            return setError();
         auto init = initializerSemantic(cle.initializer, sc, t, INITnointerpret, global.errorSink);
         auto e = initializerToExpression(init, sc, t, eSink);
         if (!e)
@@ -6822,6 +6838,8 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         }
 
         exp.newtype = exp.type; // in case type gets cast to something else
+        if (exp.newtype.checkUnsupportedType(exp.loc, exp.toErrMsg()))
+            return setError();
         Type tb = exp.type.toBasetype();
         //printf("tb: %s, deco = %s\n", tb.toChars(), tb.deco);
         if (arrayExpressionSemantic(exp.arguments.peekSlice(), sc))
@@ -8166,6 +8184,8 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
                     }
                 }
 
+                if (exp.e1.type.checkUnsupportedType(exp.loc, exp.toErrMsg(), "struct literal "))
+                    return setError();
                 Expression e = new StructLiteralExp(exp.loc, sd, resolvedArgs, exp.e1.type);
                 e = e.expressionSemantic(sc);
                 result = e;
@@ -8801,6 +8821,15 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         if (functionParameters(exp.loc, sc, cast(TypeFunction)t1, ethis, tthis, exp.argumentList, exp.f, exp.type, argprefix))
             return setError();
         exp.names = null;
+
+        // passing or returning a placeholder type by value uses it
+        {
+            bool err = checkUnsupportedCopies(exp.arguments);
+            if (exp.type)
+                err |= exp.type.baseElemOf().checkUnsupportedType(exp.loc, exp.toErrMsg());
+            if (err)
+                return setError();
+        }
 
         if (!exp.type)
         {
@@ -10257,6 +10286,9 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         exp.var = exp.var.toAlias().isDeclaration();
 
         exp.e1 = exp.e1.expressionSemantic(sc);
+        // only the placeholder itself, not structs containing it (`s.c` is fine): its members aren't part of the C type
+        if (exp.e1.type && exp.e1.type.isUnsupportedType() && exp.e1.checkUnsupportedType())
+            return setError();
 
         if (auto tup = exp.var.isTupleDeclaration())
         {
@@ -11089,6 +11121,8 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             result = e;
             return;
         }
+        if (exp.to && exp.to.checkUnsupportedType(exp.loc, exp.toErrMsg()))
+            return setError();
 
         // https://issues.dlang.org/show_bug.cgi?id=24701
         auto r = checkNoreturnVarAccess(exp.e1);
@@ -12549,6 +12583,16 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             }
             exp.e2 = e2x;
         }
+        // initializations are checked at the declaration
+        if (exp.op == EXP.assign)
+        {
+            bool r1 = exp.e1.checkUnsupportedCopy();
+            if (auto se = exp.e1.isSliceExp()) // copies the elements
+                r1 |= se.checkUnsupportedElements();
+            bool r2 = exp.e2.checkUnsupportedCopy();
+            if (r1 || r2)
+                return setError();
+        }
 
         /* Rewrite tuple assignment as a tuple of assignments.
          */
@@ -13140,6 +13184,9 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             // Ensure the element type has a valid constructor
             Type tn = ale.e1.type.toBasetype().nextOf();
             checkDefCtor(ale.loc, tn);
+            // resizing copies the elements into new memory
+            if (ale.e1.checkUnsupportedElements())
+                return setError();
 
             // Choose correct GC hook
             Identifier hook = Id._d_arraysetlengthT;
@@ -13768,6 +13815,10 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         Type tb1next = tb1.nextOf();
         Type tb2 = exp.e2.type.toBasetype();
 
+        // appending copies the elements
+        if (exp.e1.checkUnsupportedElements())
+            return setError();
+
         /* Possibilities:
          * EXP.concatenateAssign: appending T[] to T[]
          * EXP.concatenateElemAssign: appending T to T[]
@@ -14299,6 +14350,12 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         auto f1 = checkNonAssignmentArrayOp(exp.e1);
         auto f2 = checkNonAssignmentArrayOp(exp.e2);
         if (f1 || f2)
+            return setError();
+
+        // concatenating copies the elements
+        bool r1 = exp.e1.checkUnsupportedElements();
+        bool r2 = exp.e2.checkUnsupportedElements();
+        if (r1 || r2)
             return setError();
 
         Type tb1next = tb1.nextOf();
@@ -14957,6 +15014,11 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             result = ex;
             return;
         }
+        // comparing arrays compares the elements
+        const u1 = exp.e1.checkUnsupportedElements();
+        const u2 = exp.e2.checkUnsupportedElements();
+        if (u1 || u2)
+            return setError();
         Type t1 = exp.e1.type.toBasetype();
         Type t2 = exp.e2.type.toBasetype();
         if (t1.ty == Tclass && exp.e2.op == EXP.null_ || t2.ty == Tclass && exp.e1.op == EXP.null_)
@@ -15234,6 +15296,11 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
             result = e;
             return;
         }
+        // as in CmpExp
+        const u1 = exp.e1.checkUnsupportedElements();
+        const u2 = exp.e2.checkUnsupportedElements();
+        if (u1 || u2)
+            return setError();
         if (exp.e1.op == EXP.type || exp.e2.op == EXP.type)
         {
             /* https://issues.dlang.org/show_bug.cgi?id=12520
@@ -15662,6 +15729,12 @@ private extern (C++) final class ExpressionSemanticVisitor : Visitor
         if (f0 || f1 || f2)
             return setError();
 
+        // before the branches are converted to a common type
+        bool r1 = exp.e1.checkUnsupportedType();
+        bool r2 = exp.e2.checkUnsupportedType();
+        if (r1 || r2)
+            return setError();
+
         Type t1 = exp.e1.type;
         Type t2 = exp.e2.type;
 
@@ -15994,6 +16067,10 @@ Expression unaSemantic(UnaExp e, Scope* sc)
     Expression e1x = e.e1.expressionSemantic(sc);
     if (e1x.op == EXP.error)
         return e1x;
+    // before operator overloading sees the placeholder struct:
+    // `&e` and `e.sizeof` don't read the value
+    if (!e.isAddrExp() && !e.isDotIdExp() && e1x.checkUnsupportedType())
+        return ErrorExp.get();
     e.e1 = e1x;
     return null;
 }
@@ -16021,6 +16098,11 @@ Expression binSemantic(BinExp e, Scope* sc)
         return e1x;
     if (e2x.op == EXP.error)
         return e2x;
+    // before operator overloading sees the placeholder struct
+    bool r1 = e1x.checkUnsupportedType();
+    bool r2 = e2x.checkUnsupportedType();
+    if (r1 || r2)
+        return ErrorExp.get();
     e.e1 = e1x;
     e.e2 = e2x;
     return null;
@@ -18544,6 +18626,8 @@ Expression toBoolean(Expression exp, Scope* sc)
         default:
             // Default is 'yes' - do nothing
             Expression e = arrayFuncConv(exp, sc);
+            if (e.checkUnsupportedType())
+                return ErrorExp.get();
             Type t = e.type;
             Type tb = t.toBasetype();
             Type att = null;

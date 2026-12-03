@@ -255,6 +255,8 @@ Expression opOverloadUnary(UnaExp e, Scope* sc)
     }
     e.e1 = e.e1.expressionSemantic(sc);
     e.e1 = resolveProperties(sc, e.e1);
+    if (e.e1.checkUnsupportedType()) // before operator overloading sees the placeholder struct
+        return ErrorExp.get();
     Type att = null; // first cyclic `alias this` type
     while (1)
     {

@@ -1,8 +1,8 @@
 /* TEST_OUTPUT:
 ---
-fail_compilation/test128.i(13): Error: cannot use `cast(cent)__X` of type `__int128`, ImportC only supports declaring it
-fail_compilation/test128.i(14): Error: cannot use `__res` of type `unsigned __int128`, ImportC only supports declaring it
-fail_compilation/test128.i(15): Error: cannot use `__res` of type `unsigned __int128`, ImportC only supports declaring it
+fail_compilation/test128.i(13): Error: cannot use `__res` of type `unsigned __int128`, only declarations and pointers are supported
+fail_compilation/test128.i(14): Error: cannot use `__res` of type `unsigned __int128`, only declarations and pointers are supported
+fail_compilation/test128.i(15): Error: cannot use `__res` of type `unsigned __int128`, only declarations and pointers are supported
 ---
  */
 

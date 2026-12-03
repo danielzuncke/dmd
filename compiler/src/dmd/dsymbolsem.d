@@ -3202,6 +3202,7 @@ private extern(C++) final class DsymbolSemanticVisitor : Visitor
             dsym.errors = true;
         }
 
+        const explicitInit = dsym._init !is null; // default initializers are added below
         bool isBlit = false;
         uinteger_t sz;
         if (sc.inCfile && !dsym._init)
@@ -3277,6 +3278,11 @@ private extern(C++) final class DsymbolSemanticVisitor : Visitor
             {
                 eSink.error(dsym.loc, "%s `%s` - incomplete array type must have initializer", dsym.kind, dsym.toPrettyChars);
             }
+
+            // initializing is a use of an ImportC placeholder type
+            if (explicitInit && !dsym._init.isVoidInitializer() &&
+                dsym.type.checkUnsupportedInit(dsym.loc, dsym.toChars()))
+                dsym._init = new ErrorInitializer();
 
             ExpInitializer ei = dsym._init.isExpInitializer();
 
@@ -3637,6 +3643,15 @@ private extern(C++) final class DsymbolSemanticVisitor : Visitor
         auto width = dsym.width.expressionSemantic(sc);
         sc = sc.endCTFE();
         width = width.ctfeInterpret();
+        if (auto cName = dsym.type.unsupportedTypeName())
+        {
+            if (isAnonymous)
+                eSink.error(dsym.loc, "anonymous bit-field of type `%s` is not supported", cName);
+            else
+                eSink.error(dsym.loc, "bit-field `%s` of type `%s` is not supported", dsym.toErrMsg(), cName);
+            dsym.errors = true;
+            return;
+        }
         if (!dsym.type.isIntegral())
         {
             // C11 6.7.2.1-5

@@ -469,6 +469,10 @@ private extern(C++) final class Semantic3Visitor : Visitor
                 }
             }
 
+            // the return type and parameters of a function definition are uses
+            if (f.next)
+                f.next.baseElemOf().checkUnsupportedType(funcdecl.loc, funcdecl.toChars(), "return value of ");
+
             /* Declare all the function parameters as variables
              * and install them in parameters[]
              */
@@ -493,6 +497,7 @@ private extern(C++) final class Semantic3Visitor : Visitor
                     }
                     Type vtype = fparam.type;
                     auto v = new VarDeclaration(fparam.loc, vtype, id, null);
+                    vtype.baseElemOf().checkUnsupportedType(fparam.loc, id.toChars(), "parameter ");
                     //printf("declaring parameter %s of type %s\n", v.toChars(), v.type.toChars());
                     stc |= STC.parameter;
                     if (f.parameterList.varargs == VarArg.typesafe && i + 1 == nparams)
